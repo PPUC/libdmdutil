@@ -310,6 +310,13 @@ DMD::~DMD()
     m_pZeDMDThread = nullptr;
   }
 
+  if (m_pZeDMDLedsThread)
+  {
+    m_pZeDMDLedsThread->join();
+    delete m_pZeDMDLedsThread;
+    m_pZeDMDLedsThread = nullptr;
+  }
+
   if (m_pDumpDMDTxtThread)
   {
     m_pDumpDMDTxtThread->join();
@@ -397,6 +404,7 @@ DMD::~DMD()
 
   delete m_pAlphaNumeric;
   delete m_pZeDMD;
+  delete m_pZeDMDLeds.load();
 #ifdef DMDUTIL_ENABLE_PUP
   delete m_pPUPDMD;
 #endif
@@ -956,6 +964,9 @@ void DMD::FindDisplays()
               pZeDMD->EnableVerbose();
             }
             pZeDMD->EnableUpscaling();
+            // Its thread uses it at once.
+            m_pZeDMD = pZeDMD;
+            if (openSpi) AttachLedDevice(pZeDMD);
             m_pZeDMDThread = new std::thread(&DMD::ZeDMDThread, this);
           }
           else
@@ -965,6 +976,32 @@ void DMD::FindDisplays()
           }
 
           m_pZeDMD = pZeDMD;
+
+          if (pConfig->IsZeDMDSpiLedsOnly() && !pConfig->IsZeDMDSpiEnabled())
+          {
+            auto pLeds = std::make_unique<ZeDMD>();
+            pLeds->SetLogCallback(ZeDMDLogCallback, nullptr);
+            if (pLeds->OpenSpi(pConfig->GetZeDMDSpiSpeed(), pConfig->GetZeDMDSpiFramePause(), pConfig->GetZeDMDWidth(),
+                               pConfig->GetZeDMDHeight()))
+            {
+              Log(DMDUtil_LogLevel_INFO, "ZeDMD SPI: LEDs only, speed=%d, width=%d, height=%d",
+                  pConfig->GetZeDMDSpiSpeed(), pLeds->GetWidth(), pLeds->GetHeight());
+              if (pConfig->IsZeDMDDebug())
+              {
+                pLeds->EnableDebug();
+                pLeds->EnableVerbose();
+              }
+              // Speaker lights go out with the last picture, so there has to be one.
+              pLeds->ClearScreen();
+              AttachLedDevice(pLeds.get());
+              m_pZeDMDLeds = pLeds.release();
+              m_pZeDMDLedsThread = new std::thread(&DMD::ZeDMDLedsThread, this);
+            }
+            else
+            {
+              Log(DMDUtil_LogLevel_ERROR, "ZeDMD SPI failed, its LEDs stay dark");
+            }
+          }
 
 #ifdef DMDUTIL_WITH_PIXELCADE
           m_pPixelcadeDMD = nullptr;
@@ -1850,22 +1887,89 @@ void DMD::SetPUPTrigger(const char source, const uint16_t event, const uint8_t v
   }
 }
 
-bool DMD::SupportsLightEffects() const
+ZeDMD* DMD::GetSpiZeDMD() const
 {
   ZeDMD* pZeDMD = m_pZeDMD;
-  return pZeDMD && pZeDMD->IsSpi();
+  return pZeDMD && pZeDMD->IsSpi() ? pZeDMD : m_pZeDMDLeds.load();
 }
+
+bool DMD::SupportsLightEffects() const { return GetSpiZeDMD() != nullptr; }
 
 void DMD::SetLightEffect(uint8_t channel, uint8_t mode, uint16_t speed, uint8_t options, const uint32_t colors[3],
                          uint16_t durationMs, bool isDefault, uint8_t brightness)
 {
-  if (SupportsLightEffects())
-    m_pZeDMD->SetLightEffect(channel, mode, speed, options, colors, durationMs, isDefault, brightness);
+  if (ZeDMD* pZeDMD = GetSpiZeDMD())
+    pZeDMD->SetLightEffect(channel, mode, speed, options, colors, durationMs, isDefault, brightness);
 }
 
 void DMD::ResetLightEffect(uint8_t channel)
 {
-  if (SupportsLightEffects()) m_pZeDMD->ResetLightEffect(channel);
+  if (ZeDMD* pZeDMD = GetSpiZeDMD()) pZeDMD->ResetLightEffect(channel);
+}
+
+bool DMD::SetLedStrip(uint8_t channel, uint16_t leds, uint16_t ledType, uint8_t brightness,
+                      const uint16_t (*segments)[2], uint8_t segmentCount)
+{
+  if (channel >= LedChannels || leds == 0 || segmentCount > LedSegments || (segmentCount > 0 && !segments))
+    return false;
+  LedStrip strip;
+  strip.set = true;
+  strip.leds = leds;
+  strip.ledType = ledType;
+  strip.brightness = brightness;
+  strip.segmentCount = segmentCount > 0 ? segmentCount : 1;
+  strip.segments[0][1] = leds - 1;
+  for (uint8_t i = 0; i < segmentCount; i++)
+  {
+    if (segments[i][0] > segments[i][1] || segments[i][1] >= leds) return false;
+    strip.segments[i][0] = segments[i][0];
+    strip.segments[i][1] = segments[i][1];
+  }
+
+  std::lock_guard<std::mutex> lock(m_ledMutex);
+  m_ledStrips[channel] = strip;
+  return !m_pLedDevice ||
+         m_pLedDevice->SetLedStrip(channel, leds, ledType, brightness, strip.segments, strip.segmentCount);
+}
+
+bool DMD::ReleaseLedStrip(uint8_t channel)
+{
+  if (channel >= LedChannels) return false;
+  std::lock_guard<std::mutex> lock(m_ledMutex);
+  m_ledStrips[channel] = LedStrip{};
+  return !m_pLedDevice || m_pLedDevice->ReleaseLedStrip(channel);
+}
+
+bool DMD::SetLedEffect(uint8_t channel, uint8_t segment, uint8_t mode, uint16_t speed, uint8_t options,
+                       const uint32_t colors[3])
+{
+  if (channel >= LedChannels || !colors) return false;
+  std::lock_guard<std::mutex> lock(m_ledMutex);
+  LedStrip& strip = m_ledStrips[channel];
+  if (!strip.set || segment >= strip.segmentCount) return false;
+  strip.effects[segment] = {true, mode, speed, options, {colors[0], colors[1], colors[2]}};
+  return !m_pLedDevice || m_pLedDevice->SetLedEffect(channel, segment, mode, speed, options, colors);
+}
+
+void DMD::AttachLedDevice(ZeDMD* pZeDMD)
+{
+  std::lock_guard<std::mutex> lock(m_ledMutex);
+  m_pLedDevice = pZeDMD;
+  for (uint8_t channel = 0; channel < LedChannels; channel++)
+  {
+    const LedStrip& strip = m_ledStrips[channel];
+    if (!strip.set) continue;
+    if (!pZeDMD->SetLedStrip(channel, strip.leds, strip.ledType, strip.brightness, strip.segments, strip.segmentCount))
+    {
+      Log(DMDUtil_LogLevel_ERROR, "ZeDMD SPI: LED strip on channel %d refused", channel);
+      continue;
+    }
+    for (uint8_t segment = 0; segment < strip.segmentCount; segment++)
+    {
+      const LedEffect& effect = strip.effects[segment];
+      if (effect.set) pZeDMD->SetLedEffect(channel, segment, effect.mode, effect.speed, effect.options, effect.colors);
+    }
+  }
 }
 
 }  // namespace DMDUtil

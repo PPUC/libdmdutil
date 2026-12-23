@@ -223,6 +223,19 @@ class DMDUTILAPI DMD
                       uint16_t durationMs = 0, bool isDefault = false, uint8_t brightness = 255);
   // Back to the device's own light setting. 0xff: every channel.
   void ResetLightEffect(uint8_t channel = 0xff);
+
+  // LED strips on the addressable LED channels of a PPUCDMD, defined by the host, see ZeDMD::SetLedStrip(). Needs
+  // ZeDMD-SPI, with panels or with Config::SetZeDMDSpiLedsOnly(). Strips and effects are kept: what is set before
+  // FindDisplays() has opened the SPI reaches the device then. False if a value is out of range.
+#define DMDUTIL_HAS_LED_STRIPS 1
+  // segments: first and last LED of each, 0 based; none for one segment over the whole strip.
+  bool SetLedStrip(uint8_t channel, uint16_t leds, uint16_t ledType, uint8_t brightness,
+                   const uint16_t (*segments)[2] = nullptr, uint8_t segmentCount = 0);
+  // The channel back to the device's own setting.
+  bool ReleaseLedStrip(uint8_t channel);
+  // colors: three, 0xWWRRGGBB. Plays until the next one; the same effect again starts anew.
+  bool SetLedEffect(uint8_t channel, uint8_t segment, uint8_t mode, uint16_t speed, uint8_t options,
+                    const uint32_t colors[3]);
   void DumpDMDTxt();
   void DumpDMDLum();
   void DumpDMDRaw();
@@ -340,6 +353,10 @@ class DMDUTILAPI DMD
   void RGB24DMDThread();
   void ConsoleDMDThread();
   void ZeDMDThread();
+  // The speaker lights of a ZeDMD on SPI that is no display, see Config::SetZeDMDSpiLedsOnly().
+  void ZeDMDLedsThread();
+  // The ZeDMD on SPI that takes lights and LED strips, a display or not.
+  ZeDMD* GetSpiZeDMD() const;
   void DumpDMDTxtThread(bool lum);
   void DumpDMDRawThread();
   void DumpDMDColorThread(bool rgb888);
@@ -357,6 +374,35 @@ class DMDUTILAPI DMD
   SerumFrameStruct* m_pSerum;
   Vni_Context* m_pVni;
   ZeDMD* m_pZeDMD;
+  // Set instead of m_pZeDMD if only its LEDs are used, so that nothing takes it for a display.
+  std::atomic<ZeDMD*> m_pZeDMDLeds{nullptr};
+  std::thread* m_pZeDMDLedsThread = nullptr;
+
+  struct LedEffect
+  {
+    bool set = false;
+    uint8_t mode = 0;
+    uint16_t speed = 0;
+    uint8_t options = 0;
+    uint32_t colors[3] = {0, 0, 0};
+  };
+  static constexpr uint8_t LedChannels = 4;
+  static constexpr uint8_t LedSegments = 10;
+  struct LedStrip
+  {
+    bool set = false;
+    uint16_t leds = 0;
+    uint16_t ledType = 0;
+    uint8_t brightness = 0;
+    uint8_t segmentCount = 0;
+    uint16_t segments[LedSegments][2] = {};
+    LedEffect effects[LedSegments];
+  };
+  // Guards the strips and the hand-over to the device, so that none is lost while it opens.
+  std::mutex m_ledMutex;
+  LedStrip m_ledStrips[LedChannels];
+  ZeDMD* m_pLedDevice = nullptr;
+  void AttachLedDevice(ZeDMD* pZeDMD);
   PUPDMD::DMD* m_pPUPDMD;
   std::vector<LevelDMD*> m_levelDMDs;
   std::vector<RGB24DMD*> m_rgb24DMDs;

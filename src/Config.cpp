@@ -70,6 +70,7 @@ Config::Config()
   m_zedmdWiFiEnabled = false;
   m_zedmdWiFiAddr.clear();
   m_zedmdSpiEnabled = false;
+  m_zedmdSpiLedsOnly = false;
   m_zedmdSpiSpeed = 72000000;
   m_zedmdSpiFramePause = 2;
   m_zedmdSpiInterleavedLines = false;
@@ -124,6 +125,7 @@ void Config::parseConfigFile(const char* path)
   SetZeDMDWiFiEnabled(ReadOr<bool>(r, "ZeDMD-WiFi", "Enabled", false));
   SetZeDMDWiFiAddr(ReadOr<std::string>(r, "ZeDMD-WiFi", "WiFiAddr", "").c_str());
   SetZeDMDSpiEnabled(ReadOr<bool>(r, "ZeDMD-SPI", "Enabled", false));
+  SetZeDMDSpiLedsOnly(ReadOr<bool>(r, "ZeDMD-SPI", "LedsOnly", false));
   SetZeDMDSpiSpeed(ReadOr<int>(r, "ZeDMD-SPI", "Speed", 72000000));
   SetZeDMDSpiFramePause(ReadOr<int>(r, "ZeDMD-SPI", "FramePause", 2));
   SetZeDMDSpiInterleavedLines(ReadOr<bool>(r, "ZeDMD-SPI", "InterleavedLines", false));

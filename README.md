@@ -197,6 +197,9 @@ WiFiAddr =
 [ZeDMD-SPI]
 #Set to 1 if ZeDMD - SPI is available.
 Enabled = 0
+#Set to 1 if there are no panels, but LEDs on the light channels of the device. Speed, Width and
+#Height count here too: the size the firmware is made for.
+LedsOnly = 0
 #Frequency in hz
 Speed = 72000000
 #Forced pause between frames in microseconds

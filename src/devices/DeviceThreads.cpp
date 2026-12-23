@@ -91,6 +91,20 @@ void DMD::ZeDMDThread()
              });
 }
 
+void DMD::ZeDMDLedsThread()
+{
+  ZeDMD* const pZeDMD = m_pZeDMDLeds;
+  OutputLoop(true, 0, nullptr,
+             [&](uint8_t slot, uint16_t, uint16_t)
+             {
+               const Update* source = m_pUpdateBufferQueue[slot];
+               if (source->mode != Mode::LightEffects) return;
+               ZeDMDLightPacket effects;
+               memcpy(effects.bytes, source->data, sizeof(effects.bytes));
+               pZeDMD->SendLightEffects(effects);
+             });
+}
+
 #ifdef DMDUTIL_WITH_PIN2DMD
 void DMD::PIN2DMDThread()
 {

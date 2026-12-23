@@ -122,6 +122,10 @@ class DMDUTILAPI Config
   void SetZeDMDWiFiAddr(const char* ipaddr) { m_zedmdWiFiAddr = ipaddr; }
   bool IsZeDMDSpiEnabled() const { return m_zedmdSpiEnabled; }
   void SetZeDMDSpiEnabled(bool SpiEnabled) { m_zedmdSpiEnabled = SpiEnabled; }
+  // The SPI for the LED strips and speaker lights of a PPUCDMD without panels: opened as usual, but no display.
+  // Without effect if ZeDMDSpiEnabled.
+  bool IsZeDMDSpiLedsOnly() const { return m_zedmdSpiLedsOnly; }
+  void SetZeDMDSpiLedsOnly(bool ledsOnly) { m_zedmdSpiLedsOnly = ledsOnly; }
   int GetZeDMDSpiSpeed() const { return m_zedmdSpiSpeed; }
   void SetZeDMDSpiSpeed(int speed) { m_zedmdSpiSpeed = speed; }
   int GetZeDMDSpiFramePause() const { return m_zedmdSpiFramePause; }
@@ -212,6 +216,7 @@ class DMDUTILAPI Config
   bool m_zedmdWiFiEnabled;
   std::string m_zedmdWiFiAddr;
   bool m_zedmdSpiEnabled;
+  bool m_zedmdSpiLedsOnly;
   int m_zedmdSpiSpeed;
   int m_zedmdSpiFramePause;
   bool m_zedmdSpiInterleavedLines;
